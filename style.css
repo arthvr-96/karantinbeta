@@ -187,3 +187,5 @@ dt .sh{width:22px;height:22px;margin-right:4px}
 #app main{width:100%;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-top:2px}
 .auth{padding-top:calc(env(safe-area-inset-top) + 20px)}
 #toast{top:calc(env(safe-area-inset-top) + 16px)}
+/* верх фона совпадает с цветом строки состояния iPhone — без видимой границы */
+.bg::after{content:"";position:absolute;left:0;right:0;top:0;height:180px;background:linear-gradient(#eaf2fb 0,#eaf2fb 6px,rgba(234,242,251,0))}
