@@ -685,3 +685,6 @@ setInterval(() => { if (!document.hidden) sync(); }, 30000);
 render();
 sync();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+
+// iPhone не всегда слушает настройки масштаба — отменяем жесты увеличения напрямую
+for (const type of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(type, e => e.preventDefault(), { passive: false });
