@@ -5,7 +5,7 @@
   // ===== Настройки =====
   var SUBTITLE = 'Обонато РЦ4 · Карантин товаров';
   var SPEED = 1.8;        // скорость анимации
-  var AUTO_HIDE = false;   // true — исчезает сам после анимации; false — ждёт OboLoader.done()
+  var AUTO_HIDE = true;   // true — исчезает сам после анимации; false — ждёт OboLoader.done()
   var MAX_WAIT = 10000;   // страховка: спрятать через 5 с, даже если done() не вызван
 
   var INK = '#1f3a5f';
