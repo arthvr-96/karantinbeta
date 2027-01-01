@@ -662,7 +662,7 @@ $$('nav button').forEach(b => (b.onclick = () => {
   $$('[data-page]').forEach(p => (p.hidden = p.dataset.page !== b.dataset.tab));
   $('#title').textContent = { add: 'Новая запись', list: 'В карантине', history: 'История' }[b.dataset.tab];
   render();
-  scrollTo(0, 0);
+  $('main').scrollTop = 0;
 }));
 
 $('#menuBtn').onclick = () => ($('#drawer').hidden = false);

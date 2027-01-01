@@ -149,7 +149,7 @@ function schedule(req, users, table) {
   const month = monthOf(req);
   const days = {};
   (table || read('График', SHIFT_COLS)).rows.forEach(r => { if (r.month === month) days[r.userId] = r.days; });
-  return { staff: users.rows.map(u => ({ id: u.id, name: u.name, role: u.role })), days: days };
+  return { staff: users.rows.map(u => ({ id: u.id, name: u.name, role: u.role })), days: days, codes: 'ДОБП.' };
 }
 
 // Меняем только отмеченные дни, чтобы два редактора не затёрли друг друга
@@ -164,7 +164,7 @@ function scheduleSave(req, users) {
     const list = (row.days + '...............................').slice(0, 31).split('');
     Object.keys(changes[u.id]).forEach(d => {
       const code = String(changes[u.id][d]);
-      if (d >= 1 && d <= 31 && ['Д', 'Н', 'О', 'Б', '.'].indexOf(code) >= 0) list[d - 1] = code;
+      if (d >= 1 && d <= 31 && ['Д', 'О', 'Б', 'П', '.'].indexOf(code) >= 0) list[d - 1] = code;
     });
     row.days = list.join('');
     row.name = u.name;

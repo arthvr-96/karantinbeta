@@ -1,6 +1,6 @@
 'use strict';
 /* График работы на месяц. Смотрят все, меняют роли с полным доступом. */
-const SHIFTS = { Д: 'Рабочая смена', О: 'Отпуск', Б: 'Больничный', '.': 'Выходной' };
+const SHIFTS = { Д: 'Рабочая смена', О: 'Отпуск', Б: 'Больничный', П: 'Прогул', '.': 'Выходной' };
 const PATTERNS = { '2/2': 'XX..', '3/3': 'XXX...', '4/4': 'XXXX....', '5/2 (пн–пт)': '' };
 const sch = { month: new Date().toLocaleDateString('sv').slice(0, 7), day: new Date().getDate(), view: 'day', editing: false, brush: 'Д', draft: {}, error: '', loading: false };
 
@@ -27,7 +27,7 @@ async function loadSchedule() {
   renderSchedule();
   try {
     const res = await request('schedule', { month });
-    commit(d => (d.schedules = { ...d.schedules, [month]: { staff: res.staff, days: res.days } }));
+    commit(d => (d.schedules = { ...d.schedules, [month]: { staff: res.staff, days: res.days, codes: res.codes } }));
   } catch (e) {
     if (e.code === 'auth') { signOut(); return toast('Войдите заново'); }
     sch.error = /Недостаточно прав|Неизвестный запрос/.test(e.message) ? 'Обновите Code.gs в таблице' : e.message;
@@ -40,7 +40,7 @@ function openSchedule() {
   $$('nav button').forEach(x => x.classList.remove('on'));
   $$('[data-page]').forEach(p => (p.hidden = p.dataset.page !== 'schedule'));
   $('#title').textContent = 'График работы';
-  scrollTo(0, 0);
+  $('main').scrollTop = 0;
   loadSchedule();
 }
 
@@ -93,7 +93,11 @@ function dayView(d) {
     if (!people.length) return null;
     return el('div', 'glass group',
       el('h3', '', el('i', 'sh sh-' + code, code === '.' ? '–' : mark(code)), `${SHIFTS[code]} · ${people.length}`),
-      ...people.map(p => el('div', p.id === db.user.id ? 'person me' : 'person', el('span', '', p.name), el('span', 'muted', p.role))));
+      ...people.map(p => {
+        const row = button(p.id === db.user.id ? 'person me' : 'person', '', () => personSheet(p));
+        row.append(el('span', '', p.name), el('span', 'muted', p.role));
+        return row;
+      }));
   }).filter(Boolean);
   return [myNext(d), strip, ...groups].filter(Boolean);
 }
@@ -111,14 +115,32 @@ function myNext(d) {
   return null;
 }
 
+const count = (id, code) => Array.from({ length: dim(sch.month) }, (_, n) => codeOf(id, n + 1)).filter(c => c === code).length;
+
+// Квадратный календарь сотрудника за выбранный месяц
+function personSheet(p) {
+  const blanks = (dateOf(sch.month, 1).getDay() + 6) % 7; // неделя с понедельника
+  const grid = el('div', 'cal',
+    ...['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(t => el('small', '', t)),
+    ...Array.from({ length: blanks }, () => el('span')),
+    ...Array.from({ length: dim(sch.month) }, (_, n) => {
+      const code = codeOf(p.id, n + 1);
+      return el('div', `day-cell sh-${code}${isToday(sch.month, n + 1) ? ' today' : ''}`,
+        el('b', '', String(n + 1)), el('i', '', code === '.' ? '' : mark(code)));
+    }));
+  const totals = el('dl', '', ...Object.entries(SHIFTS).map(([code, title]) =>
+    el('div', '', el('dt', '', el('i', 'sh sh-' + code, code === '.' ? '–' : mark(code)), ' ' + (code === 'Д' ? 'Рабочих смен' : title)), el('dd', '', String(count(p.id, code))))));
+  openSheet(p.name, el('p', 'muted', `${p.role} · ${monthTitle(sch.month)}`), grid, totals);
+}
+
 function monthView(d) {
   const days = Array.from({ length: dim(sch.month) }, (_, n) => n + 1);
   const cls = day => [isWeekend(sch.month, day) ? 'we' : '', isToday(sch.month, day) ? 'today' : ''].join(' ');
   const table = el('table', '',
-    el('tr', '', el('th', 'name', 'Сотрудник'), ...days.map(day => el('th', cls(day), String(day), el('small', '', weekday(sch.month, day))))),
+    el('tr', '', el('th', 'name', 'Имя · смен'), ...days.map(day => el('th', cls(day), String(day), el('small', '', weekday(sch.month, day))))),
     ...d.staff.map(p => {
-      const name = el('th', 'name', shortName(p.name));
-      if (sch.editing) { name.classList.add('tap'); name.onclick = () => patternForm(p); }
+      const name = el('th', 'name tap', el('div', '', el('span', '', shortName(p.name)), el('em', '', String(count(p.id, 'Д')))));
+      name.onclick = () => (sch.editing ? patternForm(p) : personSheet(p));
       return el('tr', p.id === db.user.id ? 'me' : '', name, ...days.map(day => {
         const code = codeOf(p.id, day);
         const td = el('td', cls(day), el('i', 'sh sh-' + code, code === '.' ? '' : mark(code)));
@@ -146,9 +168,11 @@ function monthView(d) {
 
 async function saveSchedule() {
   if (dirty()) {
+    // старый скрипт молча потерял бы прогулы
+    if (!data()?.codes?.includes('П') && Object.values(sch.draft).some(row => Object.values(row).includes('П'))) return toast('Обновите Code.gs в таблице');
     const month = sch.month;
     const res = await request('scheduleSave', { month, changes: sch.draft });
-    commit(d => (d.schedules = { ...d.schedules, [month]: { staff: res.staff, days: res.days } }));
+    commit(d => (d.schedules = { ...d.schedules, [month]: { staff: res.staff, days: res.days, codes: res.codes } }));
     toast('График сохранён');
   }
   sch.editing = false;
