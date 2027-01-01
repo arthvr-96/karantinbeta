@@ -7,6 +7,7 @@ const ITEM_COLS = [['id','ID'],['name','Наименование'],['supplier','
 const EVENT_COLS = [['eventId','ID события'],['at','Когда'],['user','Кто'],['action','Действие'],['note','Изменения / примечание']].concat(ITEM_COLS);
 const USER_COLS = [['id','ID'],['login','Логин'],['name','Имя'],['role','Роль'],['salt','Соль'],['hash','Хэш пароля'],['mustChange','Сменить пароль']];
 const SESSION_COLS = [['token','Хэш ключа'],['userId','ID сотрудника'],['expires','Действует до']];
+const SHIFT_COLS = [['month','Месяц'],['userId','ID сотрудника'],['name','Имя'],['days','Смены по дням']];
 const DATES = ['createdAt','closedAt','updatedAt','at'];
 const FIELDS = ['code','name','supplier','prodDate','shelf','qty','place','status','comment'];
 const SESSION_DAYS = 30;
@@ -57,8 +58,10 @@ function handle(req) {
   if (req.op === 'account') return account(req, users, sessions, me, full, token);
   if (me.mustChange) fail('Сначала смените пароль', 'mustChange');
   if (req.op === 'sync') return sync(req, me, full);
+  if (req.op === 'schedule') return schedule(req, users);
 
   if (!full) fail('Недостаточно прав', 'forbidden');
+  if (req.op === 'scheduleSave') return scheduleSave(req, users);
   if (req.op === 'userSave') userSave(req.user || {}, users, sessions, me);
   else if (req.op === 'userDelete') {
     if (req.id === me.id) fail('Нельзя удалить свой аккаунт');
@@ -133,6 +136,41 @@ function userSave(data, users, sessions, me) {
   }
   Object.assign(user, { name: name, login: login, role: data.role }, password ? secret(password) : {});
   save(users, USER_COLS);
+}
+
+// График: одна строка на сотрудника в месяц, по символу на день («.» — выходной)
+function monthOf(req) {
+  const month = String(req.month || '');
+  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) fail('Неверный месяц');
+  return month;
+}
+
+function schedule(req, users, table) {
+  const month = monthOf(req);
+  const days = {};
+  (table || read('График', SHIFT_COLS)).rows.forEach(r => { if (r.month === month) days[r.userId] = r.days; });
+  return { staff: users.rows.map(u => ({ id: u.id, name: u.name, role: u.role })), days: days };
+}
+
+// Меняем только отмеченные дни, чтобы два редактора не затёрли друг друга
+function scheduleSave(req, users) {
+  const month = monthOf(req);
+  const table = read('График', SHIFT_COLS);
+  const changes = req.changes || {};
+  users.rows.forEach(u => {
+    if (!changes[u.id]) return;
+    let row = table.rows.filter(r => r.month === month && r.userId === u.id)[0];
+    if (!row) { row = { month: month, userId: u.id, days: '' }; table.rows.push(row); }
+    const list = (row.days + '...............................').slice(0, 31).split('');
+    Object.keys(changes[u.id]).forEach(d => {
+      const code = String(changes[u.id][d]);
+      if (d >= 1 && d <= 31 && ['Д', 'Н', 'О', 'Б', '.'].indexOf(code) >= 0) list[d - 1] = code;
+    });
+    row.days = list.join('');
+    row.name = u.name;
+  });
+  save(table, SHIFT_COLS);
+  return schedule(req, users, table);
 }
 
 function sync(req, me, full) {
