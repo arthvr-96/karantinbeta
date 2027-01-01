@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Карантин β">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#eaf2fb">
+<title>Карантин БЕТА</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css?v=beta1">
+</head>
+<body>
+<div class="bg"><i></i><i></i><i></i></div>
+
+<section id="login" class="auth" hidden>
+  <form class="glass card" id="loginForm">
+    <img src="icon-180.png" alt="" class="logo">
+    <h1>Карантин склада</h1>
+    <p class="muted">Вход по логину, который выдал менеджер</p>
+    <label>Логин<input id="userLogin" required autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label>Пароль<input id="userPass" required type="password" autocomplete="current-password"></label>
+    <p class="muted" id="loginError"></p>
+    <button class="btn primary">Войти</button>
+  </form>
+</section>
+
+<section id="force" class="auth" hidden>
+  <form class="glass card" id="forceForm">
+    <h1>Смените пароль</h1>
+    <p class="muted">Пароль admin / admin известен всем. Задайте свой.</p>
+    <label>Новый логин<input name="login" required autocapitalize="off" autocorrect="off" spellcheck="false" value="admin"></label>
+    <label>Новый пароль<input name="password" required type="password" minlength="6" autocomplete="new-password"></label>
+    <label>Повторите пароль<input name="repeat" required type="password" autocomplete="new-password"></label>
+    <button class="btn primary">Сохранить</button>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <button class="glass round" id="menuBtn" aria-label="Меню">☰</button>
+    <div class="head"><h1 id="title">Новая запись</h1><p class="muted" id="who"></p><p class="muted" id="sync"></p></div>
+    <span class="beta">БЕТА</span>
+  </header>
+
+  <main>
+    <section data-page="add">
+      <form class="glass card" id="addForm">
+        <label>Код товара<input name="code" required maxlength="60" autocapitalize="characters"></label>
+        <label>Наименование товара<input name="name" required maxlength="200"></label>
+        <label>Поставщик<input name="supplier" required maxlength="200" list="suppliers"></label>
+        <div class="row">
+          <label>Дата производства<input name="prodDate" required inputmode="numeric" maxlength="10" placeholder="ДД.ММ.ГГГГ"></label>
+          <div class="field">Срок годности<div class="combo">
+            <input name="shelfNum" required inputmode="numeric" maxlength="4" aria-label="Срок годности">
+            <select name="shelfUnit" aria-label="Единица срока"><option>мес</option><option>сут</option></select>
+          </div></div>
+        </div>
+        <div class="field">Количество<div class="combo wide">
+          <input name="qtyNum" required inputmode="decimal" maxlength="20" aria-label="Количество">
+          <select name="qtyUnit" required aria-label="Формат количества"><option value="" selected disabled>Формат</option><option>Кор(удал)</option><option>Кг</option><option>Паллет</option></select>
+        </div></div>
+        <div class="field">Место хранения
+          <select name="zone" required aria-label="Зона"><option value="" selected disabled>Выберите МХ</option><option>5А</option><option>4А</option><option>Другой МХ</option></select>
+          <div class="cell" hidden><b></b><span>-</span><input name="p1" inputmode="numeric" maxlength="2" placeholder="00" aria-label="Первая пара"><span>-</span><input name="p2" inputmode="numeric" maxlength="2" placeholder="00" aria-label="Вторая пара"></div>
+          <input name="placeFree" maxlength="60" placeholder="Место в свободной форме" aria-label="Другое место" hidden>
+        </div>
+        <label>Статус<select name="status" required></select></label>
+        <label>Комментарий <span class="muted">(необязательно)</span><textarea name="comment" rows="3" maxlength="1000" placeholder="Причина: нет задания, нет ВСД…"></textarea></label>
+        <button class="btn primary">Добавить в карантин</button>
+      </form>
+      <datalist id="suppliers"></datalist>
+    </section>
+
+    <section data-page="list" hidden>
+      <input class="glass search" id="search" type="search" placeholder="Поиск: код, товар, поставщик, место">
+      <div class="chips" id="chips"></div>
+      <select class="glass search" id="sort" aria-label="Сортировка">
+        <option value="old">Дата добавления: сначала старые</option>
+        <option value="new">Дата добавления: сначала новые</option>
+        <option value="supplier">Поставщик: А–Я</option>
+        <option value="author">Сотрудник: А–Я</option>
+        <option value="expiry">Остаток срока: от меньшего</option>
+      </select>
+      <div id="list"></div>
+    </section>
+
+    <section data-page="history" hidden>
+      <input class="glass search" id="hsearch" type="search" placeholder="Поиск по истории">
+      <div id="history"></div>
+    </section>
+  </main>
+
+  <nav class="glass">
+    <button data-tab="add" class="on"><b>＋</b>Добавить</button>
+    <button data-tab="list"><b>▤</b>Карантин <em id="count"></em></button>
+    <button data-tab="history"><b>↺</b>История</button>
+  </nav>
+</div>
+
+<div id="drawer" hidden>
+  <aside>
+    <b id="drawerName"></b><span class="muted" id="drawerRole"></span>
+    <button type="button" id="profileBtn">👤 Профиль</button>
+    <button type="button" id="settingsBtn">⚙︎ Настройки</button>
+  </aside>
+</div>
+
+<div id="sheet" hidden>
+  <div class="sheet-box" role="dialog" aria-modal="true">
+    <button class="close" id="closeSheet" aria-label="Закрыть">✕</button>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+<div id="toast" class="glass" hidden></div>
+<input type="file" id="file" accept=".xlsx" hidden>
+
+<script src="exceljs.min.js"></script>
+<script src="config.js?v=beta1"></script>
+<script src="app.js?v=beta1"></script>
+</body>
+</html>
