@@ -3,10 +3,10 @@
    Когда данные загружены, вызовите:  OboLoader.done();            */
 (function () {
   // ===== Настройки =====
-  var SUBTITLE = 'Обонато · карантин товаров';
+  var SUBTITLE = 'Обонато РЦ4 · Карантин товаров';
   var SPEED = 1.3;        // скорость анимации
-  var AUTO_HIDE = true;   // true — исчезает сам после анимации; false — ждёт OboLoader.done()
-  var MAX_WAIT = 15000;   // страховка: спрятать через 15 с, даже если done() не вызван
+  var AUTO_HIDE = false;   // true — исчезает сам после анимации; false — ждёт OboLoader.done()
+  var MAX_WAIT = 5000;   // страховка: спрятать через 5 с, даже если done() не вызван
 
   var INK = '#1f3a5f';
   var css =
