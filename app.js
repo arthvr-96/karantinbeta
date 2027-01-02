@@ -547,6 +547,7 @@ function settingsSheet() {
   openSheet('Настройки', stack(
     button('btn primary', 'Обновить сейчас', () => { closeSheet(); sync(); }),
     pushButton(),
+    button('btn', 'Обновления', openUpdates),
     isFull() ? button('btn', 'Сотрудники', () => usersSheet()) : null,
     isFull() ? button('btn', 'Логин и пароль', accountSheet) : null,
     isFull() ? button('btn', 'Выгрузить в Excel', exportExcel) : null,
@@ -657,6 +658,33 @@ function pushButton() {
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'sync') sync(); });
 
+/* ---------- обновления ---------- */
+const SEEN = 'beta-karantin-seen-version';
+const versionCard = x => el('div', 'item glass',
+  el('span', 'top', el('strong', '', x.title), el('span', 'badge', 'v' + x.v)),
+  el('ul', 'changes', ...x.items.map(t => el('li', '', t))));
+
+function openUpdates() {
+  closeSheet();
+  $('#updates').replaceChildren(...VERSIONS.map(versionCard));
+  $$('[data-page]').forEach(p => (p.hidden = p.dataset.page !== 'updates'));
+  $$('nav button').forEach(b => b.classList.remove('on'));
+  $('#title').textContent = 'Обновления';
+  $('main').scrollTop = 0;
+}
+
+// Один раз после новой сборки: ждём конца загрузочного экрана и входа
+function whatsNew() {
+  const latest = VERSIONS[0];
+  try { if (localStorage.getItem(SEEN) === latest.v) return; } catch (_) { return; }
+  const timer = setInterval(() => {
+    if (document.getElementById('obo') || $('#app').hidden || !$('#sheet').hidden) return;
+    clearInterval(timer);
+    openSheet('Обновление ' + latest.v, versionCard(latest), button('btn primary', 'Понятно', closeSheet));
+    try { localStorage.setItem(SEEN, latest.v); } catch (_) {}
+  }, 300);
+}
+
 /* ---------- события ---------- */
 $$('select[name=status]').forEach(s => s.append(...STATUSES.map(v => new Option(v))));
 
@@ -736,6 +764,7 @@ setInterval(() => { if (!document.hidden) sync(); }, 30000);
 
 render();
 sync();
+whatsNew();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
 
 // iPhone не всегда слушает настройки масштаба — отменяем жесты увеличения напрямую
