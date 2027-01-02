@@ -496,6 +496,7 @@ async function sync() {
       });
       lastSync = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
       syncError = '';
+      rebindPush().catch(e => console.warn(e));
     }
   } catch (e) {
     console.warn(e);
@@ -545,6 +546,7 @@ function profileSheet() {
 function settingsSheet() {
   openSheet('Настройки', stack(
     button('btn primary', 'Обновить сейчас', () => { closeSheet(); sync(); }),
+    pushButton(),
     isFull() ? button('btn', 'Сотрудники', () => usersSheet()) : null,
     isFull() ? button('btn', 'Логин и пароль', accountSheet) : null,
     isFull() ? button('btn', 'Выгрузить в Excel', exportExcel) : null,
@@ -604,6 +606,56 @@ function userForm(u) {
         button('btn', 'Отмена', () => userForm(u))))) : null,
     button('btn', 'Назад к списку', () => usersSheet())));
 }
+
+/* ---------- уведомления ---------- */
+let pushKey = '', pushReg = null, pushBound = '';
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const bindPush = s => request('pushSubscribe', { endpoint: s.endpoint, origin: location.origin });
+
+// после входа привязываем телефон к тому, кто вошёл
+async function rebindPush() {
+  if (!canPush() || Notification.permission !== 'granted' || pushBound === db.token) return;
+  const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (s) await bindPush(s);
+  pushBound = db.token;
+}
+
+function pushButton() {
+  if (!canPush()) return button('btn', 'Включить уведомления', () => toast('Откройте приложение с экрана «Домой» (iOS 16.4 и новее)'));
+  let current = null;
+  const b = button('btn', 'Включить уведомления', async () => {
+    if (current) {
+      const endpoint = current.endpoint;
+      await current.unsubscribe();
+      current = null;
+      b.textContent = 'Включить уведомления';
+      request('pushUnsubscribe', { endpoint }).catch(() => {});
+      return toast('Уведомления отключены');
+    }
+    if (Notification.permission === 'denied') return toast('Разрешите уведомления в настройках iPhone');
+    if (!pushReg || !pushKey) return toast('Нет связи с сервером. Откройте настройки ещё раз');
+    try {
+      // без await перед subscribe: iPhone спрашивает разрешение только по прямому нажатию
+      current = await pushReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) });
+      await bindPush(current);
+      b.textContent = 'Отключить уведомления';
+      toast('Уведомления включены');
+    } catch (e) {
+      console.warn(e);
+      if (current) { await current.unsubscribe(); current = null; }
+      toast('Не удалось включить уведомления');
+    }
+  });
+  navigator.serviceWorker.ready.then(async reg => {
+    pushReg = reg;
+    current = await reg.pushManager.getSubscription();
+    if (current) b.textContent = 'Отключить уведомления';
+    if (!pushKey) pushKey = (await request('pushKey')).key;
+  }).catch(e => console.warn(e));
+  return b;
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'sync') sync(); });
 
 /* ---------- события ---------- */
 $$('select[name=status]').forEach(s => s.append(...STATUSES.map(v => new Option(v))));

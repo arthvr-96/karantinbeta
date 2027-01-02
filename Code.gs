@@ -8,22 +8,26 @@ const EVENT_COLS = [['eventId','ID события'],['at','Когда'],['user',
 const USER_COLS = [['id','ID'],['login','Логин'],['name','Имя'],['role','Роль'],['salt','Соль'],['hash','Хэш пароля'],['mustChange','Сменить пароль']];
 const SESSION_COLS = [['token','Хэш ключа'],['userId','ID сотрудника'],['expires','Действует до']];
 const SHIFT_COLS = [['month','Месяц'],['userId','ID сотрудника'],['name','Имя'],['days','Смены по дням']];
+const SUB_COLS = [['endpoint','Адрес устройства'],['userId','ID сотрудника'],['token','Хэш ключа входа'],['last','Показано событий'],['origin','Адрес приложения']];
 const DATES = ['createdAt','closedAt','updatedAt','at'];
 const FIELDS = ['code','name','supplier','prodDate','shelf','qty','place','status','comment'];
 const SESSION_DAYS = 30;
 
 function doPost(e) {
-  let lock;
+  let lock, req, result;
   try {
-    const req = JSON.parse(e.postData.contents);
+    req = JSON.parse(e.postData.contents);
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
-    return json(handle(req));
+    result = handle(req);
   } catch (err) {
     return json(err.user ? { error: err.message, code: err.code } : { error: 'Ошибка таблицы: ' + err });
   } finally {
     if (lock) lock.releaseLock();
   }
+  // рассылаем уже после снятия блокировки, чтобы не задерживать остальных
+  if (req.notify) try { sendPushes(); } catch (err) { console.error('Уведомления: ' + err); }
+  return json(result);
 }
 
 function fail(message, code) {
@@ -43,6 +47,7 @@ function handle(req) {
   const sessions = read('Сессии', SESSION_COLS);
   sessions.rows = sessions.rows.filter(s => Number(s.expires) > Date.now());
   if (req.op === 'login') return login(req, users, sessions);
+  if (req.op === 'pushLatest') return pushLatest(req, sessions);
 
   const token = digest(String(req.token || ''));
   const session = sessions.rows.filter(s => s.token === token)[0];
@@ -58,6 +63,9 @@ function handle(req) {
   if (req.op === 'account') return account(req, users, sessions, me, full, token);
   if (me.mustChange) fail('Сначала смените пароль', 'mustChange');
   if (req.op === 'sync') return sync(req, me, full);
+  if (req.op === 'pushKey') return { key: vapid().pub };
+  if (req.op === 'pushSubscribe') return pushSubscribe(req, me, token);
+  if (req.op === 'pushUnsubscribe') return pushForget([String(req.endpoint)]);
   if (req.op === 'schedule') return schedule(req, users);
 
   if (!full) fail('Недостаточно прав', 'forbidden');
@@ -175,7 +183,7 @@ function scheduleSave(req, users) {
 
 function sync(req, me, full) {
   const items = read('Товары', ITEM_COLS), events = read('История', EVENT_COLS);
-  if (apply(items, events, req.events || [], me, full)) board(items.rows);
+  if (apply(items, events, req.events || [], me, full, req)) board(items.rows);
   return {
     me: publicUser(me),
     items: items.rows.map(r => pick(r, ITEM_COLS)),
@@ -184,7 +192,7 @@ function sync(req, me, full) {
 }
 
 // Кто сделал действие, определяет сервер по ключу входа, а не телефон
-function apply(items, events, incoming, me, full) {
+function apply(items, events, incoming, me, full, req) {
   const who = me.name + ' (' + me.role + ')';
   const byId = new Map(items.rows.map(r => [r.id, r]));
   const seen = new Set(events.rows.map(r => r.eventId));
@@ -217,6 +225,7 @@ function apply(items, events, incoming, me, full) {
     } else if (!imported) return;
     write(events, EVENT_COLS, Object.assign(pick(item, ITEM_COLS), { eventId: ev.id, at: at, user: imported ? ev.user : who, action: action, note: String(ev.note || '').slice(0, 2000) }));
     seen.add(ev.id);
+    if (!imported && NOTIFY[action]) req.notify = true;
     changed = true;
   });
   return changed;
@@ -287,4 +296,155 @@ function board(rows) {
 
 function json(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- push-уведомления (Web Push, ключи VAPID) ---------- */
+const NOTIFY = { 'Поставлен в карантин': 'Добавлен в карантин', 'Снят с карантина': 'Снят с карантина' };
+const PUSH_HOSTS = /^https:\/\/(web\.push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9-]+\.notify\.windows\.com)\//;
+
+// Запустите один раз из редактора: Google спросит разрешение на внешние запросы
+function allowPush() {
+  UrlFetchApp.fetch('https://web.push.apple.com', { muteHttpExceptions: true });
+  vapid();
+  console.log('Готово: уведомления разрешены');
+}
+
+function eventRows() { return read('История', EVENT_COLS).rows; }
+
+function pushSubscribe(req, me, token) {
+  const endpoint = String(req.endpoint || '');
+  if (!PUSH_HOSTS.test(endpoint) || endpoint.length > 1000) fail('Это устройство не поддерживается');
+  const table = read('Подписки', SUB_COLS);
+  let row = table.rows.filter(r => r.endpoint === endpoint)[0];
+  if (!row) { row = { endpoint: endpoint, last: String(eventRows().length) }; table.rows.push(row); }
+  Object.assign(row, { userId: me.id, token: token, origin: String(req.origin || '').slice(0, 200) });
+  save(table, SUB_COLS);
+  return { ok: true };
+}
+
+function pushForget(endpoints) {
+  const table = read('Подписки', SUB_COLS);
+  table.rows = table.rows.filter(r => endpoints.indexOf(r.endpoint) < 0);
+  save(table, SUB_COLS);
+  return { ok: true };
+}
+
+// Телефон получил сигнал и спрашивает, что показать. Адрес подписки знает только он сам
+function pushLatest(req, sessions) {
+  const table = read('Подписки', SUB_COLS);
+  const row = table.rows.filter(r => r.endpoint === String(req.endpoint) && sessions.rows.some(s => s.token === r.token))[0];
+  if (!row) return { messages: [] };
+  const rows = eventRows();
+  const news = list => list.filter(e => NOTIFY[e.action]);
+  let found = news(rows.slice(Number(row.last) || 0));
+  if (!found.length) found = news(rows).slice(-1);
+  row.last = String(rows.length);
+  save(table, SUB_COLS);
+  return { messages: found.slice(-3).map(e => ({ id: e.eventId, title: NOTIFY[e.action], body: [e.name, e.qty, e.place].filter(String).join(' · ') + '\n' + e.user })) };
+}
+
+// Сигнал без текста: сам текст телефон забирает из таблицы (pushLatest)
+function sendPushes() {
+  const live = {};
+  read('Сессии', SESSION_COLS).rows.forEach(s => { if (Number(s.expires) > Date.now()) live[s.token] = true; });
+  const subs = read('Подписки', SUB_COLS).rows.filter(r => live[r.token] && PUSH_HOSTS.test(r.endpoint));
+  if (!subs.length) return;
+  const keys = vapid(), auth = {};
+  const responses = UrlFetchApp.fetchAll(subs.map(r => {
+    const aud = r.endpoint.match(/^https:\/\/[^\/]+/)[0];
+    if (!auth[aud]) auth[aud] = 'vapid t=' + jwt(aud, r.origin, keys.d) + ', k=' + keys.pub;
+    return { url: r.endpoint, method: 'post', headers: { Authorization: auth[aud], TTL: '86400', Urgency: 'high' }, muteHttpExceptions: true };
+  }));
+  const gone = [];
+  responses.forEach((res, i) => {
+    const code = res.getResponseCode();
+    if (code === 404 || code === 410) gone.push(subs[i].endpoint);
+    else if (code >= 300) console.error('Уведомление не принято: ' + code + ' ' + res.getContentText());
+  });
+  if (!gone.length) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { pushForget(gone); } finally { lock.releaseLock(); }
+}
+
+// Подпись ES256 (кривая P-256): в Apps Script такой функции нет, поэтому считаем сами
+const big = h => BigInt('0x' + h);
+const P = big('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+const N = big('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+const GX = big('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296');
+const GY = big('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5');
+const B0 = BigInt(0), B1 = BigInt(1), B2 = BigInt(2), B3 = BigInt(3), B4 = BigInt(4), B8 = BigInt(8);
+
+const mod = (a, m) => { const r = a % m; return r < B0 ? r + m : r; };
+function inverse(a, m) {
+  let r = mod(a, m), nr = m, x = B1, nx = B0;
+  while (nr !== B0) {
+    const q = r / nr;
+    [r, nr] = [nr, r - q * nr];
+    [x, nx] = [nx, x - q * nx];
+  }
+  return mod(x, m);
+}
+// Точки в координатах Якоби; null — бесконечно удалённая
+function twice(p) {
+  if (!p) return null;
+  const X = p[0], Y = p[1], Z = p[2];
+  const d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P);
+  const a = mod(B3 * (X - d) * (X + d), P);
+  const x = mod(a * a - B8 * b, P);
+  return [x, mod(a * (B4 * b - x) - B8 * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)];
+}
+function plusG(p) {
+  if (!p) return [GX, GY, B1];
+  const X = p[0], Y = p[1], Z = p[2];
+  const zz = mod(Z * Z, P), h = mod(GX * zz - X, P), r = mod(GY * zz * Z - Y, P);
+  if (h === B0) return r === B0 ? twice(p) : null;
+  const hh = mod(h * h, P), hhh = mod(h * hh, P), v = mod(X * hh, P);
+  const x = mod(r * r - hhh - B2 * v, P);
+  return [x, mod(r * (v - x) - Y * hhh, P), mod(Z * h, P)];
+}
+function timesG(k) {
+  let p = null;
+  const bits = k.toString(2);
+  for (let i = 0; i < bits.length; i++) {
+    p = twice(p);
+    if (bits[i] === '1') p = plusG(p);
+  }
+  const zi = inverse(p[2], P), zz = mod(zi * zi, P);
+  return [mod(p[0] * zz, P), mod(p[1] * zz * zi, P)];
+}
+
+const toBig = bytes => big(bytes.map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join(''));
+const toBytes = n => n.toString(16).padStart(64, '0').match(/../g).map(h => (parseInt(h, 16) << 24) >> 24);
+const b64 = data => Utilities.base64EncodeWebSafe(data).replace(/=+$/, '');
+const sha256 = text => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+
+// Ключ приложения создаётся один раз и хранится в свойствах скрипта
+function vapid() {
+  const store = PropertiesService.getScriptProperties();
+  let hex = store.getProperty('vapid');
+  if (!hex) {
+    hex = (mod(toBig(sha256(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid())), N - B1) + B1).toString(16);
+    store.setProperty('vapid', hex);
+  }
+  let pub = store.getProperty('vapidPub');
+  const d = big(hex);
+  if (!pub) {
+    const q = timesG(d);
+    pub = b64([4].concat(toBytes(q[0]), toBytes(q[1])));
+    store.setProperty('vapidPub', pub);
+  }
+  return { d: d, pub: pub };
+}
+
+function jwt(aud, origin, d) {
+  const part = o => b64(Utilities.newBlob(JSON.stringify(o)).getBytes());
+  const sub = /^https:\/\//.test(origin) ? origin : 'https://github.com';
+  const text = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: sub });
+  const hash = sha256(text), h = toBig(hash);
+  // число k выводится из секрета и текста (HMAC), поэтому не повторяется для разных сообщений
+  const k = mod(toBig(Utilities.computeHmacSha256Signature(hash, toBytes(d))), N - B1) + B1;
+  const r = mod(timesG(k)[0], N);
+  const s = mod(inverse(k, N) * (h + r * d), N);
+  return text + '.' + b64(toBytes(r).concat(toBytes(s)));
 }
